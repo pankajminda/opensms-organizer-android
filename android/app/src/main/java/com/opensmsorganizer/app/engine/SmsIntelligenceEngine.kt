@@ -35,7 +35,7 @@ enum class SenderKind {
 object SmsIntelligenceEngine {
 
     /** Increment whenever classification/extraction logic improves so cached Room rows auto-reparse once. */
-    const val PARSER_VERSION = 16
+    const val PARSER_VERSION = 17
 
     private val bankPatterns = listOf(
         Regex("TATACD|TATA\\s*CARD", RegexOption.IGNORE_CASE) to "Tata Card",
@@ -127,12 +127,23 @@ object SmsIntelligenceEngine {
         RegexOption.IGNORE_CASE
     )
 
+    // Pattern B2: Long same-sentence OTP bridge ("Your OTP to validate MPledge ... from Demat A/C *26524138 is 4763.")
+    private val otpSentenceIsRegex = Regex(
+        "\\b(?:otp|one[\\s-]?time[\\s-]?(?:password|pin|code)|(?:verification|confirmation|security|login|sign[\\s-]?in)\\s+(?:code|pin)|passcode)\\b[^\\n.!?]{1,140}?\\bis\\s*[:#-]?\\s*(?:[A-Z]-)?(\\d{4,8})\\b",
+        RegexOption.IGNORE_CASE
+    )
+
     // Pattern C: Google SMS Retriever "<#> 5731 ..." (handles optional punctuation, colon, or newline after <#>)
     private val smsRetrieverRegex = Regex("(?:<#>|&lt;#&gt;)(?:[^\\d\\n]{0,24}|\\s+)\\b(\\d{4,8})\\b", RegexOption.IGNORE_CASE)
 
-    // Pattern D: Fallback standalone 4–8 digit token (inline)
+    // Pattern D: Fallback standalone 4–8 digit token (inline; excludes masked *1234, currency, URL query/path digits)
     private val standaloneCodeRegex = Regex(
-        "(?<![₹\$€£.,\\d-])\\b(\\d{4,8})\\b(?!\\s*(?:\\.\\d|am\\b|pm\\b|hrs?\\b|mins?\\b|days?\\b|gb\\b|mb\\b|rs\\b|inr\\b|usd\\b))",
+        "(?<![₹\$€£.,\\d*•/=-])\\b(\\d{4,8})\\b(?!\\s*(?:\\.\\d|am\\b|pm\\b|hrs?\\b|mins?\\b|days?\\b|gb\\b|mb\\b|rs\\b|inr\\b|usd\\b))",
+        RegexOption.IGNORE_CASE
+    )
+    // Future-tense "click link to generate/receive OTP" prompts that do NOT contain an OTP yet
+    private val generateOtpPromptRegex = Regex(
+        "\\b(?:(?:to|and)\\s+generate\\s+(?:an?\\s+|your\\s+)?otp|will\\s+(?:receive|get|be\\s+sent)\\s+(?:an?\\s+|your\\s+)?otp|click\\s+(?:on\\s+)?(?:the\\s+)?link\\b[^\\n]{0,120}\\bgenerate\\s+otp)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -165,7 +176,7 @@ object SmsIntelligenceEngine {
 
     private val currencyPrecededRegex = Regex("(?:₹|Rs\\.?|INR\\.?|\\$|USD|€|£)\\s*\\d", RegexOption.IGNORE_CASE)
     private val nonOtpPrefixRegex = Regex(
-        "(?:ending(?:\\s+in)?|a/c|acct|account|card|xx+|x{2,4}|ref(?:\\s*no\\.?)?|order(?:\\s*id)?|txn|utr|call|dial|helpline|toll[\\s-]?free|no\\.)\\s*[:#-]*\\s*$",
+        "(?:ending(?:\\s+in)?|demat(?:\\s+a/c|\\s+acct|\\s+account)?|a/c|acct|account|bo\\s*id|dp\\s*id|client\\s*(?:id|code)|card|xx+|x{2,4}|ref(?:\\s*no\\.?)?|order(?:\\s*id)?|txn|utr|call|dial|helpline|toll[\\s-]?free|no\\.)\\s*[:#*•xX-]*\\s*$",
         RegexOption.IGNORE_CASE
     )
 
@@ -513,7 +524,16 @@ object SmsIntelligenceEngine {
                 val prefixStart = (match.range.first - 20).coerceAtLeast(0)
                 val prefixWindow = body.substring(prefixStart, match.range.first)
                 if (excludedCodeModifierRegex.containsMatchIn(prefixWindow)) continue
-                val candidate = match.groupValues.getOrNull(1) ?: continue
+                val codeGroup = match.groups[1] ?: continue
+                val candidate = codeGroup.value
+                if (isExcludedNumberContext(body, codeGroup.range.first, candidate)) continue
+                if (isValidOtpCandidate(candidate, body)) return candidate
+            }
+
+            for (match in otpSentenceIsRegex.findAll(body)) {
+                val codeGroup = match.groups[1] ?: continue
+                val candidate = codeGroup.value
+                if (isExcludedNumberContext(body, codeGroup.range.first, candidate)) continue
                 if (isValidOtpCandidate(candidate, body)) return candidate
             }
         }
@@ -523,8 +543,9 @@ object SmsIntelligenceEngine {
             extractMultilineTrailingOtp(body)?.let { return it }
         }
 
-        // Final Inline Fallback (when strong inline OTP context or short "Do Not Share" context are present)
-        if (hasStrongInlineContext || hasShortDoNotShareContext) {
+        // Final Inline Fallback (when strong inline OTP context or short "Do Not Share" context are present,
+        // excluding future-tense "click link to generate OTP" prompts that carry no OTP yet)
+        if ((hasStrongInlineContext || hasShortDoNotShareContext) && !generateOtpPromptRegex.containsMatchIn(body)) {
             for (match in standaloneCodeRegex.findAll(body)) {
                 val candidate = match.groupValues[1]
                 if (isExcludedNumberContext(body, match.range.first, candidate)) continue
@@ -603,11 +624,13 @@ object SmsIntelligenceEngine {
     }
 
     private fun isExcludedNumberContext(text: String, matchStart: Int, candidate: String): Boolean {
+        if (matchStart > 0 && (text[matchStart - 1] == '*' || text[matchStart - 1] == '•')) return true
+
         val currencyStart = (matchStart - 8).coerceAtLeast(0)
         val currencyWindow = text.substring(currencyStart, matchStart)
         if (currencyPrecededRegex.containsMatchIn(currencyWindow + candidate)) return true
 
-        val prefixStart = (matchStart - 22).coerceAtLeast(0)
+        val prefixStart = (matchStart - 28).coerceAtLeast(0)
         val prefixWindow = text.substring(prefixStart, matchStart)
         if (nonOtpPrefixRegex.containsMatchIn(prefixWindow)) return true
 

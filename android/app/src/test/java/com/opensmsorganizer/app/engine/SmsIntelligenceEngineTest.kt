@@ -204,6 +204,49 @@ class SmsIntelligenceEngineTest {
         assertNull(SmsIntelligenceEngine.extractOtpCode("Use promo code 5050 for 20% off when you sign in"))
         assertNull(SmsIntelligenceEngine.extractOtpCode("Enter your postal code 411001 to verify delivery"))
         assertNull(SmsIntelligenceEngine.extractOtpCode("Enter pin code 400001 to verify serviceability"))
+
+        // CDSL margin pledge link prompt with masked Demat A/C *14834124 must NOT extract account digits as OTP
+        val cdslPledgeBody =
+            "CDSL-Click on link https://www.cdslindia.com/Authentication/OTP.aspx?id=P to verify Margin Pledge/Funding Txns setup from Demat A/C *14834124 and generate OTP"
+        assertNull(SmsIntelligenceEngine.extractOtpCode(cdslPledgeBody))
+        assertNull(
+            SmsIntelligenceEngine.extractOtpCode(
+                "CDSL Demat A/C 14834124 margin pledge link to verify and generate OTP"
+            )
+        )
+        val cdslAnalyzed = SmsIntelligenceEngine.analyze(
+            smsId = 1101L,
+            address = "JM-CDSLTX-S",
+            senderName = null,
+            body = cdslPledgeBody,
+            timestamp = fixedNow
+        )
+        assertEquals(SmsCategory.TRANSACTIONS, cdslAnalyzed.category)
+        assertEquals("CDSL", cdslAnalyzed.senderName)
+        assertNull(cdslAnalyzed.otp)
+        assertNull(cdslAnalyzed.metaEntity.otpCode)
+
+        // CDSL MPledge actual OTP SMS must extract 4763 (after "is") and never Demat A/C *26524138
+        val cdslOtpBody =
+            "CDSL-Your OTP to validate MPledge/Margin Funding Pledge Txns setup from Demat A/C *26524138 is 4763. OTP is valid for 15 mins. Plz dont share OTP with anyone"
+        assertEquals("4763", SmsIntelligenceEngine.extractOtpCode(cdslOtpBody))
+        assertEquals(
+            "4763",
+            SmsIntelligenceEngine.extractOtpCode(
+                "CDSL-Your OTP to validate MPledge setup for Ref 987654 from Demat A/C 26524138 is 4763. Valid for 15 mins."
+            )
+        )
+        val cdslOtpAnalyzed = SmsIntelligenceEngine.analyze(
+            smsId = 1102L,
+            address = "JM-CDSLTX-S",
+            senderName = null,
+            body = cdslOtpBody,
+            timestamp = fixedNow
+        )
+        assertEquals(SmsCategory.TRANSACTIONS, cdslOtpAnalyzed.category)
+        assertEquals("CDSL", cdslOtpAnalyzed.senderName)
+        assertEquals("4763", cdslOtpAnalyzed.otp?.code)
+        assertEquals("4763", cdslOtpAnalyzed.metaEntity.otpCode)
     }
 
     // --- Spam Detection ---
