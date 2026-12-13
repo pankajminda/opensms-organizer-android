@@ -340,8 +340,8 @@ class SmsMlClassifier(private val context: Context? = null) {
             add(logits, SmsCategory.SPAM, -3.5)
         }
         if (input.hasTransaction) {
-            add(logits, SmsCategory.TRANSACTIONS, 4.8)
-            add(logits, SmsCategory.PROMOTIONS, -2.2)
+            add(logits, SmsCategory.TRANSACTIONS, 5.8)
+            add(logits, SmsCategory.PROMOTIONS, -3.0)
             add(logits, SmsCategory.SPAM, -2.2)
         }
         if (input.hasReminder) {
@@ -770,7 +770,13 @@ class SmsMlClassifier(private val context: Context? = null) {
             "credited" to mapOf(SmsCategory.TRANSACTIONS to 3.3, SmsCategory.PROMOTIONS to -1.2, SmsCategory.SPAM to -1.2),
             "withdrawn" to mapOf(SmsCategory.TRANSACTIONS to 3.2),
             "deducted" to mapOf(SmsCategory.TRANSACTIONS to 2.8),
-            "upi" to mapOf(SmsCategory.TRANSACTIONS to 2.6),
+            "upi" to mapOf(SmsCategory.TRANSACTIONS to 2.8, SmsCategory.PROMOTIONS to -1.2),
+            "by_upi" to mapOf(SmsCategory.TRANSACTIONS to 3.6, SmsCategory.PROMOTIONS to -2.0, SmsCategory.SPAM to -1.5),
+            "via_upi" to mapOf(SmsCategory.TRANSACTIONS to 3.6, SmsCategory.PROMOTIONS to -2.0, SmsCategory.SPAM to -1.5),
+            "txn" to mapOf(SmsCategory.TRANSACTIONS to 3.2, SmsCategory.PROMOTIONS to -1.6, SmsCategory.SPAM to -1.0),
+            "bank_card" to mapOf(SmsCategory.TRANSACTIONS to 2.8, SmsCategory.PROMOTIONS to -1.2),
+            "block_cc" to mapOf(SmsCategory.TRANSACTIONS to 3.4, SmsCategory.PROMOTIONS to -2.0, SmsCategory.SPAM to -1.2),
+            "not_you" to mapOf(SmsCategory.TRANSACTIONS to 2.2, SmsCategory.PROMOTIONS to -1.2),
             "vpa" to mapOf(SmsCategory.TRANSACTIONS to 2.5),
             "neft" to mapOf(SmsCategory.TRANSACTIONS to 3.0),
             "imps" to mapOf(SmsCategory.TRANSACTIONS to 3.0),
@@ -779,6 +785,13 @@ class SmsMlClassifier(private val context: Context? = null) {
             "avl_bal" to mapOf(SmsCategory.TRANSACTIONS to 3.2),
             "available_balance" to mapOf(SmsCategory.TRANSACTIONS to 3.2),
             "wallet_balance" to mapOf(SmsCategory.TRANSACTIONS to 3.0),
+            "fund_bal" to mapOf(SmsCategory.TRANSACTIONS to 3.8, SmsCategory.PROMOTIONS to -2.2, SmsCategory.SPAM to -1.4),
+            "securities_bal" to mapOf(SmsCategory.TRANSACTIONS to 3.8, SmsCategory.PROMOTIONS to -2.2, SmsCategory.SPAM to -1.4),
+            "pms_bal" to mapOf(SmsCategory.TRANSACTIONS to 3.2, SmsCategory.PROMOTIONS to -1.6),
+            "broker" to mapOf(SmsCategory.TRANSACTIONS to 2.6, SmsCategory.PROMOTIONS to -1.4),
+            "nsesms" to mapOf(SmsCategory.TRANSACTIONS to 3.2, SmsCategory.PROMOTIONS to -1.8),
+            "bsesms" to mapOf(SmsCategory.TRANSACTIONS to 3.2, SmsCategory.PROMOTIONS to -1.8),
+            "mcxsms" to mapOf(SmsCategory.TRANSACTIONS to 3.2, SmsCategory.PROMOTIONS to -1.8),
             "balance" to mapOf(SmsCategory.TRANSACTIONS to 1.9),
             "statement" to mapOf(SmsCategory.TRANSACTIONS to 2.3),
             "invoice" to mapOf(SmsCategory.TRANSACTIONS to 2.4),

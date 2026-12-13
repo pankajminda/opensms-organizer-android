@@ -88,7 +88,10 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     val threadMeta = repo.getThreadMeta(address)
                     val isBlocked = threadMeta?.blocked == true
                     val isMuted = threadMeta?.muted == true
-                    val effectiveCategory = if (parsed.otp != null && !isBlocked && parsed.category != SmsCategory.SPAM) {
+                    val hasVerifiedFinancialEvent = parsed.otp != null ||
+                        parsed.metaEntity.txnAmount != null ||
+                        parsed.metaEntity.txnBalance != null
+                    val effectiveCategory = if (hasVerifiedFinancialEvent && !isBlocked && parsed.category != SmsCategory.SPAM) {
                         SmsCategory.TRANSACTIONS
                     } else {
                         threadMeta?.categoryOverride ?: parsed.category

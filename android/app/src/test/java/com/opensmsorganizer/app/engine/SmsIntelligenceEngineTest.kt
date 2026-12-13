@@ -247,6 +247,34 @@ class SmsIntelligenceEngineTest {
         assertEquals("CDSL", cdslOtpAnalyzed.senderName)
         assertEquals("4763", cdslOtpAnalyzed.otp?.code)
         assertEquals("4763", cdslOtpAnalyzed.metaEntity.otpCode)
+
+        // CDSL MPledge OTP with Demat A/C *14834124 must extract 5720 (single-line, multi-line, A/C., and Unicode mask variants)
+        val cdslOtp5720Body =
+            "CDSL-Your OTP to validate MPledge/Margin Funding Pledge Txns setup from Demat A/C *14834124 is 5720. OTP is valid for 15 mins. Plz dont share OTP with anyone"
+        assertEquals("5720", SmsIntelligenceEngine.extractOtpCode(cdslOtp5720Body))
+        assertEquals(
+            "5720",
+            SmsIntelligenceEngine.extractOtpCode(
+                "CDSL-Your OTP to validate MPledge/Margin Funding Pledge Txns setup from Demat A/C.\n*14834124 is 5720.\nOTP is valid for 15 mins."
+            )
+        )
+        assertEquals(
+            "5720",
+            SmsIntelligenceEngine.extractOtpCode(
+                "CDSL-Your OTP to validate MPledge/Margin Funding Pledge Txns setup from Demat A/C ∗14834124 is 5720. OTP is valid for 15 mins."
+            )
+        )
+        val cdslOtp5720Analyzed = SmsIntelligenceEngine.analyze(
+            smsId = 1103L,
+            address = "JM-CDSLTX-S",
+            senderName = null,
+            body = cdslOtp5720Body,
+            timestamp = fixedNow
+        )
+        assertEquals(SmsCategory.TRANSACTIONS, cdslOtp5720Analyzed.category)
+        assertEquals("CDSL", cdslOtp5720Analyzed.senderName)
+        assertEquals("5720", cdslOtp5720Analyzed.otp?.code)
+        assertEquals("5720", cdslOtp5720Analyzed.metaEntity.otpCode)
     }
 
     // --- Spam Detection ---
@@ -753,5 +781,86 @@ class SmsIntelligenceEngineTest {
         assertEquals("DEBIT", faoBill2.metaEntity.txnType)
         assertEquals(28574.16, faoBill2.metaEntity.txnAmount ?: 0.0, 0.01)
         assertNull(faoBill2.metaEntity.offerDiscount)
+    }
+
+    @Test
+    fun analyze_classifiesHdfcUpiCardTxnAndNseBrokerFundBalAsTransactionsNotOffers() {
+        val hdfcPromoHeavyProfile = SenderInteractionProfile(
+            normalizedAddress = "HDFCBK",
+            incomingCount = 25,
+            outgoingReplyCount = 0,
+            readIncomingCount = 2,
+            dismissedOfferCount = 4
+        )
+        val hdfcUpiCardBody = """
+            Txn Rs.50.00
+            On HDFC Bank Card 3736
+            At *3841@ybl
+            by UPI 671312904093
+            On 13-12
+            Not You?
+            Call 18002586161/SMS BLOCK CC 3736 to 7308080808
+        """.trimIndent()
+        val hdfcResult = SmsIntelligenceEngine.analyze(
+            smsId = 606L,
+            address = "VM-HDFCBK-S",
+            senderName = null,
+            body = hdfcUpiCardBody,
+            timestamp = fixedNow,
+            interactionProfile = hdfcPromoHeavyProfile
+        )
+        assertEquals(SmsCategory.TRANSACTIONS, hdfcResult.category)
+        assertEquals("HDFC Bank", hdfcResult.senderName)
+        assertEquals("DEBIT", hdfcResult.metaEntity.txnType)
+        assertEquals(50.0, hdfcResult.metaEntity.txnAmount ?: 0.0, 0.001)
+        assertEquals("₹", hdfcResult.metaEntity.txnCurrency)
+        assertEquals("••3736", hdfcResult.metaEntity.txnAccountMask)
+        assertEquals("*3841@ybl", hdfcResult.metaEntity.txnMerchant)
+        assertEquals("UPI", hdfcResult.metaEntity.txnMethod)
+        assertNull(hdfcResult.metaEntity.offerDiscount)
+        assertNull(hdfcResult.metaEntity.offerCode)
+        assertNull(hdfcResult.otp)
+
+        val nseFundBalBody =
+            "JMFINANCIALSERVICESLIMITED on 05-12-2026 reported your Fund bal Rs.20052.280 & Securities bal 0.000. This excludes your Bank, DP & PMS bal with the broker-NSE"
+        val nseResult = SmsIntelligenceEngine.analyze(
+            smsId = 607L,
+            address = "JM-NSESMS-S",
+            senderName = null,
+            body = nseFundBalBody,
+            timestamp = fixedNow,
+            interactionProfile = SenderInteractionProfile(
+                normalizedAddress = "NSESMS",
+                incomingCount = 10,
+                outgoingReplyCount = 0,
+                readIncomingCount = 1
+            )
+        )
+        assertEquals(SmsCategory.TRANSACTIONS, nseResult.category)
+        assertEquals("NSE", nseResult.senderName)
+        assertEquals(20052.28, nseResult.metaEntity.txnBalance ?: 0.0, 0.001)
+        assertNull(nseResult.metaEntity.offerDiscount)
+        assertNull(nseResult.metaEntity.offerCode)
+        assertNull(nseResult.otp)
+
+        val iiflDec10 = SmsIntelligenceEngine.analyze(
+            smsId = 608L,
+            address = "TM-IIFLCS-S",
+            senderName = null,
+            body = "Dear Customer, For PANK0301, NSE FAO Bill dated Dec 10 for Rs.38435.00 Dr. Check FAO Bill for details. - IIFLCS",
+            timestamp = fixedNow,
+            interactionProfile = SenderInteractionProfile(
+                normalizedAddress = "IIFLCS",
+                incomingCount = 15,
+                outgoingReplyCount = 0,
+                readIncomingCount = 1
+            )
+        )
+        assertEquals(SmsCategory.TRANSACTIONS, iiflDec10.category)
+        assertEquals("IIFL Securities", iiflDec10.senderName)
+        assertEquals("DEBIT", iiflDec10.metaEntity.txnType)
+        assertEquals(38435.0, iiflDec10.metaEntity.txnAmount ?: 0.0, 0.01)
+        assertNull(iiflDec10.metaEntity.offerDiscount)
+        assertNull(iiflDec10.metaEntity.offerCode)
     }
 }

@@ -35,7 +35,7 @@ enum class SenderKind {
 object SmsIntelligenceEngine {
 
     /** Increment whenever classification/extraction logic improves so cached Room rows auto-reparse once. */
-    const val PARSER_VERSION = 17
+    const val PARSER_VERSION = 19
 
     private val bankPatterns = listOf(
         Regex("TATACD|TATA\\s*CARD", RegexOption.IGNORE_CASE) to "Tata Card",
@@ -55,7 +55,7 @@ object SmsIntelligenceEngine {
         Regex("AMAZON\\s*PAY|AMZNPAY", RegexOption.IGNORE_CASE) to "Amazon Pay",
         Regex("PRMILK|PROVILAC", RegexOption.IGNORE_CASE) to "Provilac",
         Regex("FASTAG", RegexOption.IGNORE_CASE) to "FASTag",
-        Regex("JMFINS|JMFS", RegexOption.IGNORE_CASE) to "JM Financial",
+        Regex("JMFINS|JMFS|JM\\s*FINANCIAL", RegexOption.IGNORE_CASE) to "JM Financial",
         Regex("IIFLCS|IIFLSC|IIFL", RegexOption.IGNORE_CASE) to "IIFL Securities",
         Regex("ZERODH", RegexOption.IGNORE_CASE) to "Zerodha",
         Regex("FYERS", RegexOption.IGNORE_CASE) to "FYERS",
@@ -67,6 +67,9 @@ object SmsIntelligenceEngine {
         Regex("HDFCSE|HDFCSEC", RegexOption.IGNORE_CASE) to "HDFC Securities",
         Regex("ICICID|ISEC", RegexOption.IGNORE_CASE) to "ICICI Direct",
         Regex("SHAREK", RegexOption.IGNORE_CASE) to "Sharekhan",
+        Regex("NSESMS|NSEIND", RegexOption.IGNORE_CASE) to "NSE",
+        Regex("BSESMS|BSEIND", RegexOption.IGNORE_CASE) to "BSE",
+        Regex("MCXSMS|MCXIND", RegexOption.IGNORE_CASE) to "MCX",
         Regex("CDSL", RegexOption.IGNORE_CASE) to "CDSL",
         Regex("NSDL", RegexOption.IGNORE_CASE) to "NSDL",
         Regex("YESBNK", RegexOption.IGNORE_CASE) to "Yes Bank",
@@ -127,18 +130,19 @@ object SmsIntelligenceEngine {
         RegexOption.IGNORE_CASE
     )
 
-    // Pattern B2: Long same-sentence OTP bridge ("Your OTP to validate MPledge ... from Demat A/C *26524138 is 4763.")
+    // Pattern B2: Long same-sentence OTP bridge ("Your OTP to validate MPledge ... from Demat A/C *14834124 is 5720.")
+    // Allows line breaks and abbreviation dots (e.g. "A/C. *14834124") while stopping at true sentence boundaries.
     private val otpSentenceIsRegex = Regex(
-        "\\b(?:otp|one[\\s-]?time[\\s-]?(?:password|pin|code)|(?:verification|confirmation|security|login|sign[\\s-]?in)\\s+(?:code|pin)|passcode)\\b[^\\n.!?]{1,140}?\\bis\\s*[:#-]?\\s*(?:[A-Z]-)?(\\d{4,8})\\b",
+        "\\b(?:otp|one[\\s-]?time[\\s-]?(?:password|pin|code)|(?:verification|confirmation|security|login|sign[\\s-]?in)\\s+(?:code|pin)|passcode)\\b(?:(?![!?]|\\.\\s+[a-z])[\\s\\S]){1,180}?\\bis\\s*[:#=-]?\\s*(?:[A-Z]-)?(\\d{4,8})\\b",
         RegexOption.IGNORE_CASE
     )
 
     // Pattern C: Google SMS Retriever "<#> 5731 ..." (handles optional punctuation, colon, or newline after <#>)
     private val smsRetrieverRegex = Regex("(?:<#>|&lt;#&gt;)(?:[^\\d\\n]{0,24}|\\s+)\\b(\\d{4,8})\\b", RegexOption.IGNORE_CASE)
 
-    // Pattern D: Fallback standalone 4–8 digit token (inline; excludes masked *1234, currency, URL query/path digits)
+    // Pattern D: Fallback standalone 4–8 digit token (inline; excludes masked *1234/XX1234, currency, URL query/path digits)
     private val standaloneCodeRegex = Regex(
-        "(?<![₹\$€£.,\\d*•/=-])\\b(\\d{4,8})\\b(?!\\s*(?:\\.\\d|am\\b|pm\\b|hrs?\\b|mins?\\b|days?\\b|gb\\b|mb\\b|rs\\b|inr\\b|usd\\b))",
+        "(?<![₹\$€£.,\\d*•∗⁎＊×xX/=-])\\b(\\d{4,8})\\b(?!\\s*(?:\\.\\d|am\\b|pm\\b|hrs?\\b|mins?\\b|days?\\b|gb\\b|mb\\b|rs\\b|inr\\b|usd\\b))",
         RegexOption.IGNORE_CASE
     )
     // Future-tense "click link to generate/receive OTP" prompts that do NOT contain an OTP yet
@@ -160,9 +164,9 @@ object SmsIntelligenceEngine {
     private val webOtpLineRegex = Regex("^@[A-Za-z0-9.-]+\\s+#(\\d{4,8})\\s*$")
     // Android SMS Retriever trailing 11-char app hash (e.g. "/wAX/OsgZgE" or "FA+9qCX9VSu")
     private val smsRetrieverHashLineRegex = Regex("^[A-Za-z0-9+/=_-]{8,16}$")
-    // Dedicated standalone code on its own trailing line (optionally with G-, -, #, brackets, or spaced/hyphenated 3+3 digits)
+    // Dedicated standalone code on its own trailing line (never matches masked *14834124 account lines)
     private val multilineStandaloneEndLineRegex = Regex(
-        "^\\s*(?:[A-Z]-|[-•>*#:\\[(]\\s*)?(\\d{4,8}|\\d{3}[\\s-]\\d{3})\\s*[\\]).!]?\\s*$"
+        "^\\s*(?:[A-Z]-|(?:[-•>]\\s+)|[#:\\[(]\\s*)?(\\d{4,8}|\\d{3}[\\s-]\\d{3})\\s*[\\]).!]?\\s*$"
     )
     // Labelled OTP at the end of a trailing line (e.g. "Code: 849201", "OTP - 5731")
     private val multilineTrailingLabelledCodeRegex = Regex(
@@ -171,12 +175,12 @@ object SmsIntelligenceEngine {
     )
     // Bare 4–8 digit token anchored at the very end of the final meaningful line
     private val multilineEndAnchoredCodeRegex = Regex(
-        "(?<![₹\$€£.,\\d-])\\b(\\d{4,8})\\b\\s*[.!]?\\s*$"
+        "(?<![₹\$€£.,\\d*•∗⁎＊×xX/=-])\\b(\\d{4,8})\\b\\s*[.!]?\\s*$"
     )
 
     private val currencyPrecededRegex = Regex("(?:₹|Rs\\.?|INR\\.?|\\$|USD|€|£)\\s*\\d", RegexOption.IGNORE_CASE)
     private val nonOtpPrefixRegex = Regex(
-        "(?:ending(?:\\s+in)?|demat(?:\\s+a/c|\\s+acct|\\s+account)?|a/c|acct|account|bo\\s*id|dp\\s*id|client\\s*(?:id|code)|card|xx+|x{2,4}|ref(?:\\s*no\\.?)?|order(?:\\s*id)?|txn|utr|call|dial|helpline|toll[\\s-]?free|no\\.)\\s*[:#*•xX-]*\\s*$",
+        "(?:ending(?:\\s+in)?|demat(?:\\s+(?:a/c\\.?|acct\\.?|account|id|no\\.?))?|a/c\\.?|acct\\.?|account(?:\\s*(?:no\\.?|number))?|bo\\s*id|dp\\s*id|client\\s*(?:id|code)|folio(?:\\s*no\\.?)?|card|xx+|x{2,4}|ref(?:\\s*no\\.?)?|order(?:\\s*id)?|txn|utr|call|dial|helpline|toll[\\s-]?free|no\\.)\\s*[:#*•∗⁎＊×xX.-]*\\s*$",
         RegexOption.IGNORE_CASE
     )
 
@@ -201,13 +205,13 @@ object SmsIntelligenceEngine {
 
     // Strong bank/financial transaction anchors (must NOT be suppressed by marketing footers)
     private val hardTxnAnchorRegex = Regex(
-        "\\b(debited|credited|withdrawn|deducted|a/c|acct|upi\\s+ref|utr|avl\\.?\\s*bal|available\\s+balance|wallet\\s+balance|card\\s+ending|mandate\\s+executed|autopay|neft|imps|rtgs|txnd)\\b|(?:(?<=\\d)|(?<=\\d\\s))(?:dr|cr)\\.?(?=$|[\\s,;])",
+        "\\b(debited|credited|withdrawn|deducted|a/c|acct|upi\\s+ref|by\\s+upi|via\\s+upi|utr|avl\\.?\\s*bal|available\\s+balance|wallet\\s+balance|fund\\s+bal(?:ance)?|securities\\s+bal(?:ance)?|card\\s+ending|bank\\s+card\\s+\\d{4}|mandate\\s+executed|autopay|neft|imps|rtgs|txnd)\\b|\\b(?:txn|transaction)\\s*(?:of\\s+)?[:\\-]?\\s*(?:₹|rs\\.?|inr\\.?|\\$|usd|€|eur|£|gbp)|(?:(?<=\\d)|(?<=\\d\\s))(?:dr|cr)\\.?(?=$|[\\s,;])",
         RegexOption.IGNORE_CASE
     )
 
     // Broader transactional/account/service notices (category = TRANSACTIONS even without extracted amount)
     private val transactionalNoticeRegex = Regex(
-        "\\b(debited|credited|withdrawn|deducted|a/c|acct|account\\s+no|upi|vpa|neft|imps|rtgs|utr|avl\\.?\\s*bal|available\\s+bal|wallet\\s+balance|closing\\s+balance|statement|invoice|receipt|payment\\s+(?:of|received|successful|failed|due)|recharge\\s+(?:of|successful|done)|plan\\s+activated|broking\\s+debit|executed\\s+trades?|trade\\s+(?:date|value|confirmation|summary|executed)|fo\\s+trade|f&o|fao\\s+bill|client\\s+code|contract\\s+note|margin\\s+(?:call|shortfall)|demat|cdsl|nsdl|nse|bse|mcx|traded\\s+value|cibil\\s+score|mutual\\s+fund|folio|sip|emi|policy\\s+no|premium\\s+due|income\\s+tax|pucc|challan|fastag|order\\s+(?:confirmed|placed|shipped|dispatched|delivered|cancelled)|prescription|pickup\\s+reminder|return\\s+pick\\s*up|account\\s+confirmation|reviewing\\s+your\\s+account|shipment|out\\s+for\\s+delivery|parcel|tracking|pnr|ticket\\s+booked|flight|train|appointment|password\\s+(?:changed|reset)|logged\\s+in|kyc\\s+verified)\\b",
+        "\\b(debited|credited|withdrawn|deducted|a/c|acct|account\\s+no|upi|vpa|neft|imps|rtgs|utr|avl\\.?\\s*bal|available\\s+bal|wallet\\s+balance|closing\\s+balance|fund\\s+bal(?:ance)?|securities\\s+bal(?:ance)?|block\\s+cc|statement|invoice|receipt|payment\\s+(?:of|received|successful|failed|due)|recharge\\s+(?:of|successful|done)|plan\\s+activated|broking\\s+debit|executed\\s+trades?|trade\\s+(?:date|value|confirmation|summary|executed)|fo\\s+trade|f&o|fao\\s+bill|client\\s+code|contract\\s+note|margin\\s+(?:call|shortfall)|demat|cdsl|nsdl|nse|bse|mcx|broker|traded\\s+value|cibil\\s+score|mutual\\s+fund|folio|sip|emi|policy\\s+no|premium\\s+due|income\\s+tax|pucc|challan|fastag|order\\s+(?:confirmed|placed|shipped|dispatched|delivered|cancelled)|prescription|pickup\\s+reminder|return\\s+pick\\s*up|account\\s+confirmation|reviewing\\s+your\\s+account|shipment|out\\s+for\\s+delivery|parcel|tracking|pnr|ticket\\s+booked|flight|train|appointment|password\\s+(?:changed|reset)|logged\\s+in|kyc\\s+verified)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -228,14 +232,14 @@ object SmsIntelligenceEngine {
         RegexOption.IGNORE_CASE
     )
 
-    private val amountRegex = Regex("(?:₹|Rs\\.?|INR\\.?|\\$|USD|€|EUR|£|GBP)\\s*([0-9][0-9,]*(?:\\.\\d{1,2})?)", RegexOption.IGNORE_CASE)
+    private val amountRegex = Regex("(?:₹|Rs\\.?|INR\\.?|\\$|USD|€|EUR|£|GBP)\\s*([0-9][0-9,]*(?:\\.\\d{1,3})?)", RegexOption.IGNORE_CASE)
     private val balanceRegex = Regex(
-        "(?:avl\\.?\\s*bal(?:ance)?|avail(?:able)?\\s*bal(?:ance)?|wallet\\s+bal(?:ance)?(?:\\s*is)?|closing\\s+bal(?:ance)?(?:\\s*is)?|updated\\s+bal(?:ance)?(?:\\s*is)?|current\\s+bal(?:ance)?(?:\\s*is)?|bal(?:ance)?(?:\\s*is)?)[:\\s]*(?:₹|Rs\\.?|INR\\.?|\\$|USD|€|£)?\\s*([0-9][0-9,]*(?:\\.\\d{1,2})?)",
+        "(?:avl\\.?\\s*bal(?:ance)?|avail(?:able)?\\s*bal(?:ance)?|wallet\\s+bal(?:ance)?(?:\\s*is)?|fund\\s+bal(?:ance)?(?:\\s*is)?|closing\\s+bal(?:ance)?(?:\\s*is)?|updated\\s+bal(?:ance)?(?:\\s*is)?|current\\s+bal(?:ance)?(?:\\s*is)?|bal(?:ance)?(?:\\s*is)?)[:\\s]*(?:₹|Rs\\.?|INR\\.?|\\$|USD|€|£)?\\s*([0-9][0-9,]*(?:\\.\\d{1,3})?)",
         RegexOption.IGNORE_CASE
     )
     private val accountRegex = Regex("(?:a/c|acct|account|card|ending(?:\\s+in)?|xx|x{2,4})[\\s:-]*([xX*]*\\d{4})\\b", RegexOption.IGNORE_CASE)
     private val merchantRegex = Regex(
-        "(?:at|to|towards|via\\s+UPI\\s+to|VPA|merchant)\\s+([A-Za-z0-9 &'.@_-]{2,32}?)(?:\\s+on|\\s+ref|\\s+avl|\\s+bal|\\s+using|\\.|,|$)",
+        "\\b(?:at|to|towards|via\\s+UPI\\s+to|VPA|merchant)[ \\t]+([A-Za-z0-9 &'.@_*+-]{2,32}?)(?=[ \\t]+(?:on|ref|avl|bal|using|by|via|from)\\b|\\.(?:\\s|$)|,|\\r?\\n|$)",
         RegexOption.IGNORE_CASE
     )
 
@@ -253,7 +257,12 @@ object SmsIntelligenceEngine {
         RegexOption.IGNORE_CASE
     )
     private val debitKeywordRegex = Regex(
-        "\\b(debited|spent|paid|deducted|withdrawn|charged|(?<!next\\s)purchase|transferred|sent\\s+(?:₹|rs\\.?|inr|\\$)|txn\\s+of|autopay)\\b|(?:(?<=\\d)|(?<=\\d\\s))dr\\.?(?=$|[\\s,;])|\\bdr\\.(?=\\s*(?:from|in|to|of|a/c|acct|rs\\.?|inr|₹))",
+        "\\b(debited|spent|paid|deducted|withdrawn|charged|(?<!next\\s)purchase|transferred|sent\\s+(?:to\\b|via\\s+upi\\b|from\\b|₹|rs\\.?|inr|\\$)|txn\\s+of|autopay)\\b|(?:(?<=\\d)|(?<=\\d\\s))dr\\.?(?=$|[\\s,;])|\\bdr\\.(?=\\s*(?:from|in|to|of|a/c|acct|rs\\.?|inr|₹))",
+        RegexOption.IGNORE_CASE
+    )
+    // Short bank card/UPI transaction headers like "Txn Rs.50.00 On HDFC Bank Card 3736 At *3841@ybl by UPI ..."
+    private val genericTxnDebitRegex = Regex(
+        "\\b(?:txn|transaction)\\s*(?:of\\s+|alert[:\\s]+)?[:\\-]?\\s*(?:₹|rs\\.?|inr\\.?|\\$|usd|€|eur|£|gbp)",
         RegexOption.IGNORE_CASE
     )
     private val creditKeywordRegex = Regex(
@@ -270,7 +279,7 @@ object SmsIntelligenceEngine {
     )
     private val paidDebitedReceivedRegex = Regex("\\b(paid|debited|received|credited)\\b", RegexOption.IGNORE_CASE)
     private val standaloneBalanceContextRegex = Regex(
-        "\\b(avl\\.?\\s*bal|available\\s+bal|wallet\\s+bal|closing\\s+bal|a/c|acct|account)\\b",
+        "\\b(avl\\.?\\s*bal|available\\s+bal|wallet\\s+bal|closing\\s+bal|fund\\s+bal|securities\\s+bal|broker|nse|bse|a/c|acct|account)\\b",
         RegexOption.IGNORE_CASE
     )
 
@@ -508,15 +517,24 @@ object SmsIntelligenceEngine {
 
         // Primary Engine: High-precision inline context matches
         if (hasStrongInlineContext) {
-            directImperativeOtpRegex.find(body)?.groupValues?.getOrNull(1)?.let { candidate ->
+            for (match in directImperativeOtpRegex.findAll(body)) {
+                val codeGroup = match.groups[1] ?: continue
+                val candidate = codeGroup.value
+                if (isExcludedNumberContext(body, codeGroup.range.first, candidate)) continue
                 if (isValidOtpCandidate(candidate, body)) return candidate
             }
 
-            otpBeforeContextRegex.find(body)?.groupValues?.getOrNull(1)?.let { candidate ->
+            for (match in otpBeforeContextRegex.findAll(body)) {
+                val codeGroup = match.groups[1] ?: continue
+                val candidate = codeGroup.value
+                if (isExcludedNumberContext(body, codeGroup.range.first, candidate)) continue
                 if (isValidOtpCandidate(candidate, body)) return candidate
             }
 
-            smsRetrieverRegex.find(body)?.groupValues?.getOrNull(1)?.let { candidate ->
+            for (match in smsRetrieverRegex.findAll(body)) {
+                val codeGroup = match.groups[1] ?: continue
+                val candidate = codeGroup.value
+                if (isExcludedNumberContext(body, codeGroup.range.first, candidate)) continue
                 if (isValidOtpCandidate(candidate, body)) return candidate
             }
 
@@ -603,17 +621,23 @@ object SmsIntelligenceEngine {
 
         // Stage 3: Labelled code at the end of a trailing line (e.g. "Code: 849201" or "Your PIN is 5731.")
         for (line in trailingLines) {
-            multilineTrailingLabelledCodeRegex.find(line)?.groupValues?.getOrNull(1)?.let { raw ->
-                val normalized = spaceOrDashRegex.replace(raw, "")
-                if (isValidOtpCandidate(normalized, body)) return normalized
+            multilineTrailingLabelledCodeRegex.find(line)?.let { match ->
+                val codeGroup = match.groups[1] ?: return@let
+                val normalized = spaceOrDashRegex.replace(codeGroup.value, "")
+                if (!isExcludedNumberContext(line, codeGroup.range.first, normalized) &&
+                    isValidOtpCandidate(normalized, body)
+                ) {
+                    return normalized
+                }
             }
         }
 
         // Stage 4: Bare 4–8 digit code anchored at the very end of the last meaningful line
         val finalLine = meaningfulLines.last()
         multilineEndAnchoredCodeRegex.find(finalLine)?.let { match ->
-            val candidate = match.groupValues[1]
-            if (!isExcludedNumberContext(finalLine, match.range.first, candidate) &&
+            val codeGroup = match.groups[1] ?: return@let
+            val candidate = codeGroup.value
+            if (!isExcludedNumberContext(finalLine, codeGroup.range.first, candidate) &&
                 isValidOtpCandidate(candidate, body)
             ) {
                 return candidate
@@ -624,13 +648,20 @@ object SmsIntelligenceEngine {
     }
 
     private fun isExcludedNumberContext(text: String, matchStart: Int, candidate: String): Boolean {
-        if (matchStart > 0 && (text[matchStart - 1] == '*' || text[matchStart - 1] == '•')) return true
+        if (matchStart > 0) {
+            val prev = text[matchStart - 1]
+            if (prev == '*' || prev == '•' || prev == '∗' || prev == '⁎' || prev == '＊' || prev == '×' ||
+                prev == 'x' || prev == 'X'
+            ) {
+                return true
+            }
+        }
 
         val currencyStart = (matchStart - 8).coerceAtLeast(0)
         val currencyWindow = text.substring(currencyStart, matchStart)
         if (currencyPrecededRegex.containsMatchIn(currencyWindow + candidate)) return true
 
-        val prefixStart = (matchStart - 28).coerceAtLeast(0)
+        val prefixStart = (matchStart - 36).coerceAtLeast(0)
         val prefixWindow = text.substring(prefixStart, matchStart)
         if (nonOtpPrefixRegex.containsMatchIn(prefixWindow)) return true
 
@@ -707,8 +738,8 @@ object SmsIntelligenceEngine {
             senderKind == SenderKind.TRAI_PROMO ||
                 purePromoOfferRegex.containsMatchIn(body)
             )
-        val isDebit = debitKeywordRegex.containsMatchIn(body)
         val isCredit = creditKeywordRegex.containsMatchIn(body)
+        val isDebit = debitKeywordRegex.containsMatchIn(body) || (!isCredit && genericTxnDebitRegex.containsMatchIn(body))
         val isBillNoticeOnly = billNoticeRegex.containsMatchIn(body) &&
             !paidDebitedReceivedRegex.containsMatchIn(body)
 
@@ -836,7 +867,7 @@ object SmsIntelligenceEngine {
                 isKnownBank = isKnownBank,
                 isOutgoing = isOutgoing,
                 hasOtp = otp != null,
-                hasTransaction = txnAmount != null,
+                hasTransaction = txnAmount != null || txnBalance != null,
                 hasReminder = remType != null,
                 interaction = interactionProfile
             )
