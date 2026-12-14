@@ -863,4 +863,27 @@ class SmsIntelligenceEngineTest {
         assertNull(iiflDec10.metaEntity.offerDiscount)
         assertNull(iiflDec10.metaEntity.offerCode)
     }
+
+    @Test
+    fun analyze_classifiesTataCardEstatementNotReceivedAsBillReminderNotCredit() {
+        val tataStatementBody =
+            "E-statement of Tata Credit Card ending XX73 dated 12/12/2026 has been mailed. If not received, SMS ENRS to 5676791. Total Amt Due Rs 38812, Min Amt Due Rs 1941. Payment Due Date 01 Jan 2027."
+        val result = SmsIntelligenceEngine.analyze(
+            smsId = 609L,
+            address = "VM-TATACD-S",
+            senderName = null,
+            body = tataStatementBody,
+            timestamp = fixedNow
+        )
+
+        assertEquals(SmsCategory.TRANSACTIONS, result.category)
+        assertEquals("Tata Card", result.senderName)
+        assertNull(result.metaEntity.txnAmount)
+        assertNull(result.metaEntity.txnType)
+        assertEquals(ReminderType.BILL, result.metaEntity.reminderType)
+        assertEquals("Tata Card Payment Due", result.metaEntity.reminderTitle)
+        assertEquals(38812.0, result.metaEntity.reminderAmount ?: 0.0, 0.01)
+        assertEquals("01 Jan 2027", result.metaEntity.reminderDueDate)
+        assertNull(result.otp)
+    }
 }

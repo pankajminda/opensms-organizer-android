@@ -565,7 +565,9 @@ object SmsNotificationManager {
 
         val subtitleText = buildString {
             if (remType == ReminderType.BILL && !meta.reminderDueDate.isNullOrBlank()) {
-                append("Due ")
+                if (!meta.reminderDueDate.startsWith("Due", ignoreCase = true)) {
+                    append("Due ")
+                }
                 append(meta.reminderDueDate)
                 append(" · ")
             }

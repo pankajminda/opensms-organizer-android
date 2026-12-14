@@ -35,7 +35,7 @@ enum class SenderKind {
 object SmsIntelligenceEngine {
 
     /** Increment whenever classification/extraction logic improves so cached Room rows auto-reparse once. */
-    const val PARSER_VERSION = 19
+    const val PARSER_VERSION = 20
 
     private val bankPatterns = listOf(
         Regex("TATACD|TATA\\s*CARD", RegexOption.IGNORE_CASE) to "Tata Card",
@@ -205,7 +205,7 @@ object SmsIntelligenceEngine {
 
     // Strong bank/financial transaction anchors (must NOT be suppressed by marketing footers)
     private val hardTxnAnchorRegex = Regex(
-        "\\b(debited|credited|withdrawn|deducted|a/c|acct|upi\\s+ref|by\\s+upi|via\\s+upi|utr|avl\\.?\\s*bal|available\\s+balance|wallet\\s+balance|fund\\s+bal(?:ance)?|securities\\s+bal(?:ance)?|card\\s+ending|bank\\s+card\\s+\\d{4}|mandate\\s+executed|autopay|neft|imps|rtgs|txnd)\\b|\\b(?:txn|transaction)\\s*(?:of\\s+)?[:\\-]?\\s*(?:₹|rs\\.?|inr\\.?|\\$|usd|€|eur|£|gbp)|(?:(?<=\\d)|(?<=\\d\\s))(?:dr|cr)\\.?(?=$|[\\s,;])",
+        "\\b(debited|credited|withdrawn|deducted|a/c|acct|upi\\s+ref|by\\s+upi|via\\s+upi|utr|avl\\.?\\s*bal|available\\s+balance|wallet\\s+balance|fund\\s+bal(?:ance)?|securities\\s+bal(?:ance)?|card\\s+ending|bank\\s+card\\s+\\d{4}|mandate\\s+executed|autopay|neft|imps|rtgs|txnd)\\b|\\b(?:txn|transaction|debit|credit)\\s*(?:of\\s+)?[:\\-]?\\s*(?:₹|rs\\.?|inr\\.?|\\$|usd|€|eur|£|gbp)|(?:(?<=\\d)|(?<=\\d\\s))(?:dr|cr)\\.?(?=$|[\\s,;])",
         RegexOption.IGNORE_CASE
     )
 
@@ -233,11 +233,19 @@ object SmsIntelligenceEngine {
     )
 
     private val amountRegex = Regex("(?:₹|Rs\\.?|INR\\.?|\\$|USD|€|EUR|£|GBP)\\s*([0-9][0-9,]*(?:\\.\\d{1,3})?)", RegexOption.IGNORE_CASE)
+    // Fallback for banks like SBI that omit currency symbols ("A/C X3091 debited by 500.00 on date...")
+    private val currencyLessTxnAmountRegex = Regex(
+        "\\b(?:debited|credited|withdrawn|deducted|paid|spent|received)\\s+(?:by|for|with|of)?\\s*([0-9][0-9,]*\\.\\d{1,2})\\b",
+        RegexOption.IGNORE_CASE
+    )
     private val balanceRegex = Regex(
         "(?:avl\\.?\\s*bal(?:ance)?|avail(?:able)?\\s*bal(?:ance)?|wallet\\s+bal(?:ance)?(?:\\s*is)?|fund\\s+bal(?:ance)?(?:\\s*is)?|closing\\s+bal(?:ance)?(?:\\s*is)?|updated\\s+bal(?:ance)?(?:\\s*is)?|current\\s+bal(?:ance)?(?:\\s*is)?|bal(?:ance)?(?:\\s*is)?)[:\\s]*(?:₹|Rs\\.?|INR\\.?|\\$|USD|€|£)?\\s*([0-9][0-9,]*(?:\\.\\d{1,3})?)",
         RegexOption.IGNORE_CASE
     )
-    private val accountRegex = Regex("(?:a/c|acct|account|card|ending(?:\\s+in)?|xx|x{2,4})[\\s:-]*([xX*]*\\d{4})\\b", RegexOption.IGNORE_CASE)
+    private val accountRegex = Regex(
+        "\\b(?:(?:a/c|ac|acct|account|card)(?:\\s*no\\.?)?|ending(?:\\s+in)?|xx|x{2,4})[\\s:.-]*(?:([xX*]+\\d{3,4})|(\\d{4}))\\b",
+        RegexOption.IGNORE_CASE
+    )
     private val merchantRegex = Regex(
         "\\b(?:at|to|towards|via\\s+UPI\\s+to|VPA|merchant)[ \\t]+([A-Za-z0-9 &'.@_*+-]{2,32}?)(?=[ \\t]+(?:on|ref|avl|bal|using|by|via|from)\\b|\\.(?:\\s|$)|,|\\r?\\n|$)",
         RegexOption.IGNORE_CASE
@@ -257,7 +265,7 @@ object SmsIntelligenceEngine {
         RegexOption.IGNORE_CASE
     )
     private val debitKeywordRegex = Regex(
-        "\\b(debited|spent|paid|deducted|withdrawn|charged|(?<!next\\s)purchase|transferred|sent\\s+(?:to\\b|via\\s+upi\\b|from\\b|₹|rs\\.?|inr|\\$)|txn\\s+of|autopay)\\b|(?:(?<=\\d)|(?<=\\d\\s))dr\\.?(?=$|[\\s,;])|\\bdr\\.(?=\\s*(?:from|in|to|of|a/c|acct|rs\\.?|inr|₹))",
+        "(?<!not\\s)(?<!never\\s)(?<!n't\\s)\\b(debited|debit\\s+(?:of\\s+)?(?:₹|rs\\.?|inr\\.?|\\$|usd|€|eur|£|gbp)|spent|paid|deducted|withdrawn|charged|(?<!next\\s)purchase|transferred|sent\\s+(?:to\\b|via\\s+upi\\b|from\\b|₹|rs\\.?|inr|\\$)|txn\\s+of|autopay)\\b|(?:(?<=\\d)|(?<=\\d\\s))dr\\.?(?=$|[\\s,;])|\\bdr\\.(?=\\s*(?:from|in|to|of|a/c|acct|rs\\.?|inr|₹))",
         RegexOption.IGNORE_CASE
     )
     // Short bank card/UPI transaction headers like "Txn Rs.50.00 On HDFC Bank Card 3736 At *3841@ybl by UPI ..."
@@ -266,18 +274,25 @@ object SmsIntelligenceEngine {
         RegexOption.IGNORE_CASE
     )
     private val creditKeywordRegex = Regex(
-        "\\b(credited|received|deposited|refund(?:ed)?|salary\\s+credited|reversed)\\b|(?:(?<=\\d)|(?<=\\d\\s))cr\\.?(?=$|[\\s,;])|\\bcr\\.(?=\\s*(?:to|in|of|a/c|acct|rs\\.?|inr|₹))",
+        "(?<!not\\s)(?<!never\\s)(?<!n't\\s)\\b(credited|credit\\s+(?:of\\s+)?(?:₹|rs\\.?|inr\\.?|\\$|usd|€|eur|£|gbp)|received(?!\\s+(?:your\\s+|the\\s+|this\\s+)?(?:e-?statement|statement|sms|mail|email|copy|card|otp|bill)\\b)|deposited|refund(?:ed)?|salary\\s+credited|reversed)\\b|(?:(?<=\\d)|(?<=\\d\\s))cr\\.?(?=$|[\\s,;])|\\bcr\\.(?=\\s*(?:to|in|of|a/c|acct|rs\\.?|inr|₹))",
+        RegexOption.IGNORE_CASE
+    )
+    private val reversalRefundCreditRegex = Regex(
+        "\\b(?:reversed|refund(?:ed)?\\s+(?:to|in|into|credited)|credited\\s+(?:back|for\\s+failed))\\b",
         RegexOption.IGNORE_CASE
     )
     private val billNoticeRegex = Regex(
-        "\\b(bill\\s+of|statement\\s+(?:generated|for)|total\\s+due|min(?:imum)?\\s+due|outstanding|credit\\s+limit|available\\s+limit|payment\\s+due)\\b",
+        "\\b(bill\\s+of|e-?statement\\s+(?:of|for|generated)|statement\\s+(?:generated|for|of)|total\\s+(?:(?:amt\\.?|amount)\\s+)?due|min(?:imum)?\\s+(?:(?:amt\\.?|amount)\\s+)?due|outstanding|credit\\s+limit|available\\s+limit|payment\\s+due|due\\s+date)\\b",
         RegexOption.IGNORE_CASE
     )
     private val nonCompletedTxnRegex = Regex(
         "\\b(failed|declined|unsuccessful|rejected|cancelled|canceled|could\\s+not\\s+be\\s+processed|insufficient\\s+(?:funds|balance)|mandate\\s+(?:created|registered|set\\s*up|modified|revoked|cancelled|paused|request)|e-?mandate\\s+payment|autopay\\s+(?:created|registered|set\\s*up|cancelled|paused)|standing\\s+instruction\\s+(?:created|registered|cancelled)|collect\\s+request|payment\\s+request|will\\s+be\\s+(?:debited|auto-?debited|deducted|processed)|requires\\s+your\\s+approval|is\\s+due\\s+on|scheduled\\s+for|upcoming\\s+(?:emi|debit|autopay)|traded\\s+value|request\\s+to\\s+pay)\\b",
         RegexOption.IGNORE_CASE
     )
-    private val paidDebitedReceivedRegex = Regex("\\b(paid|debited|received|credited)\\b", RegexOption.IGNORE_CASE)
+    private val paidDebitedReceivedRegex = Regex(
+        "(?<!not\\s)(?<!never\\s)(?<!n't\\s)\\b(paid|debited|received(?!\\s+(?:your\\s+|the\\s+|this\\s+)?(?:e-?statement|statement|sms|mail|email|copy|card|otp|bill)\\b)|credited)\\b",
+        RegexOption.IGNORE_CASE
+    )
     private val standaloneBalanceContextRegex = Regex(
         "\\b(avl\\.?\\s*bal|available\\s+bal|wallet\\s+bal|closing\\s+bal|fund\\s+bal|securities\\s+bal|broker|nse|bse|a/c|acct|account)\\b",
         RegexOption.IGNORE_CASE
@@ -296,18 +311,22 @@ object SmsIntelligenceEngine {
     private val trainPnrRegex = Regex("\\bPNR[:\\s#-]*(\\d{8,12}|[A-Z0-9]{6,10})\\b", RegexOption.IGNORE_CASE)
     private val trainDateRegex = Regex("(\\d{1,2}[-\\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec))", RegexOption.IGNORE_CASE)
 
-    private val billTriggerRegex = Regex("\\b(bill|statement|electricity|broadband|postpaid|credit\\s+card|cardholder|e-?mandate|standing\\s+instruction|sihub|autopay|auto-?debit|broking\\s+debit|emi|premium|recurring\\s+payment)\\b", RegexOption.IGNORE_CASE)
+    private val billTriggerRegex = Regex("\\b(bill|e-?statement|statement|electricity|broadband|postpaid|credit\\s+card|cardholder|e-?mandate|standing\\s+instruction|sihub|autopay|auto-?debit|broking\\s+debit|emi|premium|recurring\\s+payment)\\b", RegexOption.IGNORE_CASE)
     private val billDueContextRegex = Regex("\\b(due|pay\\s+by|last\\s+date|due\\s+date|clear\\s+your\\s+outstanding|payable)\\b", RegexOption.IGNORE_CASE)
     private val billAlreadyPaidRegex = Regex(
         "\\b(thank\\s+you\\s+for\\s+(?:your\\s+)?(?:the\\s+)?payment|we\\s+have\\s+received\\s+(?:your\\s+)?payment|payment\\s+(?:of\\s+[^\\n]{0,24}\\s+)?(?:received|successful|credited|processed|confirmed)|bill\\s+(?:has\\s+been\\s+)?paid|successfully\\s+paid|has\\s+been\\s+paid|paid\\s+successfully|auto-?debited\\s+successfully|received\\s+towards\\s+your)\\b",
         RegexOption.IGNORE_CASE
     )
+    private val billTotalDueAmountRegex = Regex(
+        "(?:total\\s+(?:(?:amt\\.?|amount)\\s+)?due|amount\\s+(?:due|payable)|bill\\s+(?:amount|of)|outstanding(?:\\s+(?:amt\\.?|amount))?)\\s*(?:is|of)?[:\\s-]*(?:₹|Rs\\.?|INR\\.?|\\$|USD|€|EUR|£|GBP)\\s*([0-9][0-9,]*(?:\\.\\d{1,2})?)",
+        RegexOption.IGNORE_CASE
+    )
     private val billDueAmountRegex = Regex(
-        "(?:total\\s+(?:amount\\s+)?due|amount\\s+(?:due|payable)|bill\\s+(?:amount|of)|outstanding(?:\\s+amount)?|min(?:imum)?\\s+due|emi\\s+of|premium\\s+of|payment\\s+(?:of|for)|pay)\\s*(?:is|of)?[:\\s-]*(?:₹|Rs\\.?|INR\\.?|\\$|USD|€|EUR|£|GBP)\\s*([0-9][0-9,]*(?:\\.\\d{1,2})?)",
+        "(?:total\\s+(?:(?:amt\\.?|amount)\\s+)?due|amount\\s+(?:due|payable)|bill\\s+(?:amount|of)|outstanding(?:\\s+(?:amt\\.?|amount))?|min(?:imum)?\\s+(?:(?:amt\\.?|amount)\\s+)?due|emi\\s+of|premium\\s+of|payment\\s+(?:of|for)|pay)\\s*(?:is|of)?[:\\s-]*(?:₹|Rs\\.?|INR\\.?|\\$|USD|€|EUR|£|GBP)\\s*([0-9][0-9,]*(?:\\.\\d{1,2})?)",
         RegexOption.IGNORE_CASE
     )
     private val billDueDateRegex = Regex(
-        "(?:due(?:\\s+date|\\s+by|\\s+on)?|pay\\s+by)[:\\s]*(\\d{1,2}[-\\s/](?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?:[-\\s/]\\d{2,4})?|\\d{1,2}[-\\s/]\\d{2,4}))",
+        "(?:due(?:\\s+date|\\s+by|\\s+on)?|pay\\s+by)(?:\\s+is)?[:\\s-]*(\\d{1,2}[-\\s/](?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?:[-\\s/]\\d{2,4})?|\\d{1,2}[-\\s/]\\d{2,4})|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d{1,2}(?:,?\\s*\\d{2,4})?)",
         RegexOption.IGNORE_CASE
     )
     private val billRefRegex = Regex(
@@ -754,7 +773,10 @@ object SmsIntelligenceEngine {
         var txnMethod: String? = null
 
         val isWalletMsg = body.contains("wallet", true) || body.contains("fastag", true)
-        val extractedMask = accountRegex.find(body)?.groupValues?.get(1)?.takeLast(4)?.let { "••$it" }
+        val extractedMask = accountRegex.find(body)?.let { match ->
+            val raw = match.groupValues[1].ifBlank { match.groupValues[2] }
+            raw.filter { it.isDigit() }.takeLast(4).takeIf { it.isNotEmpty() }?.let { "••$it" }
+        }
         val extractedBalance = balanceRegex.find(body)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
 
         fun resolveBankLabel(): String {
@@ -768,14 +790,18 @@ object SmsIntelligenceEngine {
             }
         }
 
-        val isNonCompletedTxn = nonCompletedTxnRegex.containsMatchIn(body)
+        val isReversalOrRefundCredit = reversalRefundCreditRegex.containsMatchIn(body)
+        val isNonCompletedTxn = nonCompletedTxnRegex.containsMatchIn(body) && !isReversalOrRefundCredit
         // Exclude OTP authorization prompts (the real debit SMS arrives separately), failed/mandate notices, and human chats
         val isEligibleTxnSender = senderKind != SenderKind.PERSONAL_NUMBER || isKnownBank
 
         if (!isOutgoing && isEligibleTxnSender && otp == null && !isPurePromoOffer &&
             !isBillNoticeOnly && !isNonCompletedTxn && (isDebit || isCredit)
         ) {
-            val amt = amountRegex.find(body)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
+            val amt = (amountRegex.find(body)?.groupValues?.get(1)
+                ?: currencyLessTxnAmountRegex.find(body)?.groupValues?.get(1))
+                ?.replace(",", "")
+                ?.toDoubleOrNull()
             if (amt != null && amt > 0.0) {
                 txnType = if (isDebit && !isCredit) "DEBIT" else if (isCredit && !isDebit) "CREDIT" else "DEBIT"
                 txnAmount = amt
@@ -831,7 +857,8 @@ object SmsIntelligenceEngine {
                     !billAlreadyPaidRegex.containsMatchIn(body) -> {
                     remType = ReminderType.BILL
                     remTitle = "$displayName Payment Due"
-                    remAmount = (billDueAmountRegex.find(body)?.groupValues?.get(1)
+                    remAmount = (billTotalDueAmountRegex.find(body)?.groupValues?.get(1)
+                        ?: billDueAmountRegex.find(body)?.groupValues?.get(1)
                         ?: amountRegex.find(body)?.groupValues?.get(1))
                         ?.replace(",", "")
                         ?.toDoubleOrNull()
