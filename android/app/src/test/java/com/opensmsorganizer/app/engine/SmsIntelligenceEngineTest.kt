@@ -764,8 +764,8 @@ class SmsIntelligenceEngineTest {
         )
         assertEquals(SmsCategory.TRANSACTIONS, faoBill1.category)
         assertEquals("IIFL Securities", faoBill1.senderName)
-        assertEquals("DEBIT", faoBill1.metaEntity.txnType)
-        assertEquals(37030.0, faoBill1.metaEntity.txnAmount ?: 0.0, 0.01)
+        assertNull(faoBill1.metaEntity.txnType)
+        assertNull(faoBill1.metaEntity.txnAmount)
         assertNull(faoBill1.metaEntity.offerDiscount)
         assertNull(faoBill1.metaEntity.offerCode)
 
@@ -778,8 +778,8 @@ class SmsIntelligenceEngineTest {
             interactionProfile = lowReadProfile
         )
         assertEquals(SmsCategory.TRANSACTIONS, faoBill2.category)
-        assertEquals("DEBIT", faoBill2.metaEntity.txnType)
-        assertEquals(28574.16, faoBill2.metaEntity.txnAmount ?: 0.0, 0.01)
+        assertNull(faoBill2.metaEntity.txnType)
+        assertNull(faoBill2.metaEntity.txnAmount)
         assertNull(faoBill2.metaEntity.offerDiscount)
     }
 
@@ -843,11 +843,11 @@ class SmsIntelligenceEngineTest {
         assertNull(nseResult.metaEntity.offerCode)
         assertNull(nseResult.otp)
 
-        val iiflDec10 = SmsIntelligenceEngine.analyze(
+        val iiflDec16 = SmsIntelligenceEngine.analyze(
             smsId = 608L,
             address = "TM-IIFLCS-S",
             senderName = null,
-            body = "Dear Customer, For PANK0301, NSE FAO Bill dated Dec 10 for Rs.38435.00 Dr. Check FAO Bill for details. - IIFLCS",
+            body = "Dear Customer, For PANK0301, NSE FAO Bill dated Dec 16 for Rs.18602.50 Dr. Check FAO Bill for details. - IIFLCS",
             timestamp = fixedNow,
             interactionProfile = SenderInteractionProfile(
                 normalizedAddress = "IIFLCS",
@@ -856,12 +856,12 @@ class SmsIntelligenceEngineTest {
                 readIncomingCount = 1
             )
         )
-        assertEquals(SmsCategory.TRANSACTIONS, iiflDec10.category)
-        assertEquals("IIFL Securities", iiflDec10.senderName)
-        assertEquals("DEBIT", iiflDec10.metaEntity.txnType)
-        assertEquals(38435.0, iiflDec10.metaEntity.txnAmount ?: 0.0, 0.01)
-        assertNull(iiflDec10.metaEntity.offerDiscount)
-        assertNull(iiflDec10.metaEntity.offerCode)
+        assertEquals(SmsCategory.TRANSACTIONS, iiflDec16.category)
+        assertEquals("IIFL Securities", iiflDec16.senderName)
+        assertNull(iiflDec16.metaEntity.txnType)
+        assertNull(iiflDec16.metaEntity.txnAmount)
+        assertNull(iiflDec16.metaEntity.offerDiscount)
+        assertNull(iiflDec16.metaEntity.offerCode)
     }
 
     @Test

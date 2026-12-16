@@ -35,7 +35,7 @@ enum class SenderKind {
 object SmsIntelligenceEngine {
 
     /** Increment whenever classification/extraction logic improves so cached Room rows auto-reparse once. */
-    const val PARSER_VERSION = 20
+    const val PARSER_VERSION = 21
 
     private val bankPatterns = listOf(
         Regex("TATACD|TATA\\s*CARD", RegexOption.IGNORE_CASE) to "Tata Card",
@@ -287,6 +287,11 @@ object SmsIntelligenceEngine {
     )
     private val nonCompletedTxnRegex = Regex(
         "\\b(failed|declined|unsuccessful|rejected|cancelled|canceled|could\\s+not\\s+be\\s+processed|insufficient\\s+(?:funds|balance)|mandate\\s+(?:created|registered|set\\s*up|modified|revoked|cancelled|paused|request)|e-?mandate\\s+payment|autopay\\s+(?:created|registered|set\\s*up|cancelled|paused)|standing\\s+instruction\\s+(?:created|registered|cancelled)|collect\\s+request|payment\\s+request|will\\s+be\\s+(?:debited|auto-?debited|deducted|processed)|requires\\s+your\\s+approval|is\\s+due\\s+on|scheduled\\s+for|upcoming\\s+(?:emi|debit|autopay)|traded\\s+value|request\\s+to\\s+pay)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    // Brokerage / exchange trading bills, contract notes & demat ledger notices (TRANSACTIONS category, NOT bank money-in/out)
+    private val brokerTradeLedgerRegex = Regex(
+        "\\b(?:fao\\s+bill|f&o\\s+(?:bill|trade)|fo\\s+trade|trade\\s+(?:value|summary|confirmation)|traded\\s+value|contract\\s+note|executed\\s+trades?|(?:nse|bse|mcx)\\s+(?:fao|fo|cm|cd|eq)\\s+bill|brokerage\\s+bill|broking\\s+debit|margin\\s+(?:shortfall|call|pledge)|demat\\s+(?:a/c|acct|account)|units\\s+allotted|sip\\s+purchase)\\b",
         RegexOption.IGNORE_CASE
     )
     private val paidDebitedReceivedRegex = Regex(
@@ -792,11 +797,12 @@ object SmsIntelligenceEngine {
 
         val isReversalOrRefundCredit = reversalRefundCreditRegex.containsMatchIn(body)
         val isNonCompletedTxn = nonCompletedTxnRegex.containsMatchIn(body) && !isReversalOrRefundCredit
-        // Exclude OTP authorization prompts (the real debit SMS arrives separately), failed/mandate notices, and human chats
+        val isBrokerTradeLedger = brokerTradeLedgerRegex.containsMatchIn(body)
+        // Exclude OTP authorization prompts, failed/mandate notices, brokerage trade bills (not bank money-in/out), and human chats
         val isEligibleTxnSender = senderKind != SenderKind.PERSONAL_NUMBER || isKnownBank
 
         if (!isOutgoing && isEligibleTxnSender && otp == null && !isPurePromoOffer &&
-            !isBillNoticeOnly && !isNonCompletedTxn && (isDebit || isCredit)
+            !isBillNoticeOnly && !isNonCompletedTxn && !isBrokerTradeLedger && (isDebit || isCredit)
         ) {
             val amt = (amountRegex.find(body)?.groupValues?.get(1)
                 ?: currencyLessTxnAmountRegex.find(body)?.groupValues?.get(1))

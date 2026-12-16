@@ -609,12 +609,12 @@ class SmsRepository(
                     }
 
                     val existingCached = cachedMap[id]
-                    // On parser version upgrades, re-parse the newest 200 SMS plus any cached PERSONAL, PROMOTIONS, OTP, or CREDIT rows
+                    // On parser version upgrades, re-parse the newest 200 SMS plus any cached PERSONAL, PROMOTIONS, OTP, or transaction rows
                     // inline for instant accuracy on launch, deferring remaining older rows to background worker.
                     val shouldUseCached = existingCached != null &&
                         (!forceReparse || (count >= 200 &&
                             existingCached.otpCode == null &&
-                            existingCached.txnType != "CREDIT" &&
+                            existingCached.txnAmount == null &&
                             existingCached.detectedCategory != SmsCategory.PERSONAL &&
                             existingCached.detectedCategory != SmsCategory.PROMOTIONS))
                     if (existingCached != null && forceReparse && shouldUseCached) {
